@@ -108,6 +108,10 @@ else
   strip $BIN/$SOLVER$EXECUTABLE_EXT
 fi
 
+if [[ "$RUNNER_OS" == 'macOS' ]] ; then
+  lipo $BIN/$SOLVER -verify_arch ${ARCH/x64/x86_64}
+fi
+
 $BIN/$SOLVER$EXECUTABLE_EXT --version
 
 popd
