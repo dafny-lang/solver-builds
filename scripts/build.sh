@@ -96,6 +96,11 @@ if [[ ! -f scripts/mk_make.py || ( "$RUNNER_OS" == 'Windows' && "$ARCH" == 'arm6
     -DZ3_BUILD_JAVA_BINDINGS=OFF
     -DZ3_BUILD_PYTHON_BINDINGS=OFF
     -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
+  if [[ "$RUNNER_OS" == 'Linux' ]] ; then
+    # Ubuntu's GCC hardens by default; the GCC of manylinux_2_28 does not
+    CMAKE_ARGS+=("-DCMAKE_CXX_FLAGS=-fPIE -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection"
+      "-DCMAKE_EXE_LINKER_FLAGS=-pie -Wl,-z,relro,-z,now")
+  fi
   if [[ "$RUNNER_OS" == 'Windows' && "$ARCH" != 'arm64' ]] ; then
     # MinGW: link statically, as STATIC_BIN=True does for mk_make.py below,
     # and run the code generators with MinGW's python: MSYS2's own python
