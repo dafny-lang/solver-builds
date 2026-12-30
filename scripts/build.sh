@@ -85,27 +85,49 @@ if [[ "$SOLVER" == "z3-4.12.6" ]]; then
     fi
 fi
 
-# ARM64 Windows: use cmake + ninja (mk_make.py --arm64 is Darwin-only)
-if [[ "$RUNNER_OS" == 'Windows' && "$ARCH" == 'arm64' ]] ; then
-  mkdir -p build && cd build
-  cmake -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DZ3_BUILD_LIBZ3_SHARED=OFF \
-    -DZ3_USE_LIB_GMP=OFF \
-    -DZ3_BUILD_DOTNET_BINDINGS=OFF \
-    -DZ3_BUILD_JAVA_BINDINGS=OFF \
-    -DZ3_BUILD_PYTHON_BINDINGS=OFF \
-    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
-    ..
-  ninja shell
-  cp z3$EXECUTABLE_EXT $BIN/$SOLVER$EXECUTABLE_EXT
+# Use cmake for Z3 5.3.0 and later, which have no mk_make.py, and for ARM64
+# Windows (mk_make.py --arm64 is Darwin-only)
+if [[ ! -f scripts/mk_make.py || ( "$RUNNER_OS" == 'Windows' && "$ARCH" == 'arm64' ) ]] ; then
+  CMAKE_ARGS=(-G Ninja
+    -DCMAKE_BUILD_TYPE=Release
+    -DZ3_BUILD_LIBZ3_SHARED=OFF
+    -DZ3_USE_LIB_GMP=OFF
+    -DZ3_BUILD_DOTNET_BINDINGS=OFF
+    -DZ3_BUILD_JAVA_BINDINGS=OFF
+    -DZ3_BUILD_PYTHON_BINDINGS=OFF
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
+  if [[ "$RUNNER_OS" == 'Linux' ]] ; then
+    # Ubuntu's GCC hardens by default; the GCC of manylinux_2_28 does not
+    CMAKE_ARGS+=("-DCMAKE_CXX_FLAGS=-fPIE -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection"
+      "-DCMAKE_EXE_LINKER_FLAGS=-pie -Wl,-z,relro,-z,now")
+  fi
+  if [[ "$RUNNER_OS" == 'Windows' && "$ARCH" != 'arm64' ]] ; then
+    # MinGW: link statically, as STATIC_BIN=True does for mk_make.py below,
+    # and run the code generators with MinGW's python: MSYS2's own python
+    # cannot open the Windows paths that cmake passes them
+    CMAKE_ARGS+=(-DCMAKE_EXE_LINKER_FLAGS=-static
+      "-DPython3_EXECUTABLE=$(cygpath -m "$MINGW_PREFIX/bin/python.exe")")
+  fi
+  cmake -S . -B build "${CMAKE_ARGS[@]}"
+  cmake --build build --target shell --parallel 4
 else
+  PYTHON=python
   if [[ "$RUNNER_OS" == 'Windows' ]] ; then
     sed -i.bak -e 's/STATIC_BIN=False/STATIC_BIN=True/' scripts/mk_util.py
+    # MSYS2's own python: with MinGW's, mk_make.py would write a Makefile for MSVC
+    PYTHON=/usr/bin/python
   fi
-  python scripts/mk_make.py $ARCH_OPT
-  (cd build && make -j4 && cp z3$EXECUTABLE_EXT $BIN/$SOLVER$EXECUTABLE_EXT)
+  $PYTHON scripts/mk_make.py $ARCH_OPT
+  make -C build -j4
+fi
+
+cp build/z3$EXECUTABLE_EXT $BIN/$SOLVER$EXECUTABLE_EXT
+if [[ "$RUNNER_OS" != 'Windows' || "$ARCH" != 'arm64' ]] ; then
   strip $BIN/$SOLVER$EXECUTABLE_EXT
+fi
+
+if [[ "$RUNNER_OS" == 'macOS' ]] ; then
+  lipo $BIN/$SOLVER -verify_arch ${ARCH/x64/x86_64}
 fi
 
 $BIN/$SOLVER$EXECUTABLE_EXT --version
